@@ -2,10 +2,6 @@
 #include "combo_completion.h"
 
 namespace winralter {
-	std::string get_config_file_path(int config_file_type);
-	inline std::string permanent_config = get_config_file_path(0);
-	inline std::string temporary_config = get_config_file_path(1);
-
 	class cwr_helper {
 	public:
 		static void remove_cmd_from_file(const CString& remove_command, ccombo_completion* m_combobox);

@@ -1,13 +1,10 @@
-# Сборка, тесты и релизы winralter.
-# push/PR: сборка Release x64, тесты, cab-пакет в артефактах.
-# Тег v* (например, v2.1): то же самое + проверка версии и релиз на GitHub.
+# Сборка Release x64 и CAB-артефакт для push и PR.
 
 name: CI
 
 on:
   push:
     branches: [trunk]
-    tags: ['v2.1']
   pull_request:
   workflow_dispatch:
 
@@ -32,11 +29,7 @@ jobs:
       - name: Пакет CAB
         shell: pwsh
         run: |
-          $suffix = if ('${{ github.ref_type }}' -eq 'tag') {
-            '${{ github.ref_name }}'
-          } else {
-            '${{ github.sha }}'.Substring(0, 7)
-          }
+          $suffix = $env:GITHUB_SHA.Substring(0, 7)
 
           $name = "winralter-$suffix-x64"
           $packageDir = (New-Item -ItemType Directory -Force "dist\$name").FullName
@@ -109,34 +102,3 @@ jobs:
         with:
           name: winralter-x64
           path: dist/cab/*.cab
-
-  # --------------------------------------------------------------------
-  # GitHub Release
-  # --------------------------------------------------------------------
-  release:
-    needs: build
-    if: github.ref_type == 'tag'
-
-    runs-on: ubuntu-latest
-
-    permissions:
-      contents: write
-
-    steps:
-      - uses: actions/download-artifact@v8
-        with:
-          name: winralter-x64
-
-      - name: Проверка артефакта
-        run: |
-          ls -lah
-          find . -type f -name '*.cab' -print
-
-      - name: Релиз на GitHub
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh release create "${{ github.ref_name }}" *.cab \
-            --repo "${{ github.repository }}" \
-            --title "WinRAlter ${{ github.ref_name }}" \
-            --generate-notes

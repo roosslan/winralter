@@ -13,8 +13,9 @@ namespace winralter {
 	class cwinralter_dlg : public CDialog {
 		afx_msg void OnSysCommand(UINT nID, LPARAM lParam);
 		CBrush m_PictureBackgroundBrush;
+		HANDLE m_ready;
 	public:
-		cwinralter_dlg(CWnd* pParent = nullptr);	/* standard constructor */
+		explicit cwinralter_dlg(HANDLE ready);	/* standard constructor */
 		char* m_wrVersion = "WinRAlter 3.23.10.26";
 		/* Dialog Data */
 		//{{AFX_DATA(cwinralter_dlg)

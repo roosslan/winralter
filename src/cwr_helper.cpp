@@ -1,39 +1,91 @@
 ﻿#include "cwr_helper.h"
 
 namespace winralter {
-	std::string get_config_file_path(const int config_file_type) {
-		/* Keep the temporary file beside the destination: replacement must not
-		   cross volumes, and should be atomic whenever the filesystem supports it	*/
-		if (config_file_type == 1) {
-			const std::filesystem::path history(permanent_config);
-			return (history.parent_path() / "winralter.inf").string();
+	namespace {
+		std::filesystem::path known_folder(REFKNOWNFOLDERID id) {
+			PWSTR folder = nullptr;
+			const HRESULT result = SHGetKnownFolderPath(id, 0, nullptr, &folder);
+			const std::filesystem::path path = SUCCEEDED(result) ? folder : L"";
+			CoTaskMemFree(folder);
+			return path;
 		}
 
-		/* Use explicit ANSI APIs because this function stores paths in std::string.
-		   Generic Win32 APIs resolve to their Unicode variants in Unicode builds	*/
-		CHAR current_path[MAX_PATH]{};
-		const char* fn_ini = "\\winralter.ini";
-
-		const DWORD length = GetModuleFileNameA(nullptr, current_path, MAX_PATH);
-		if (length == 0 || length >= MAX_PATH)
-			return std::string(fn_ini + 1);
-
-		if (!PathRemoveFileSpecA(current_path))
-			return std::string(fn_ini + 1);
-
-		if (strcat_s(current_path, MAX_PATH, fn_ini) != 0)
-			return std::string(fn_ini + 1);
-
-		/* Пишем в директорию »Мои документы«, если не нашли ini-файл */
-		if (!std::filesystem::exists(std::string(current_path)) && config_file_type != 1) {
-			CHAR my_documents[MAX_PATH]{};
-			const HRESULT result = SHGetFolderPathA(
-				nullptr, CSIDL_PERSONAL, nullptr, SHGFP_TYPE_CURRENT, my_documents);
-			if (SUCCEEDED(result) &&
-				strcat_s(my_documents, MAX_PATH, fn_ini) == 0)
-				return std::string(my_documents);
+		std::filesystem::path history_destination() {
+			const auto local_app_data = known_folder(FOLDERID_LocalAppData);
+			if (local_app_data.empty())
+				return {};
+			return local_app_data / L"WinRAlter" / L"winralter.ini";
 		}
-		return std::string(current_path);
+
+		std::filesystem::path history_source(const std::filesystem::path& destination) {
+			std::error_code error;
+			if (!destination.empty() && (std::filesystem::exists(destination, error) || error))
+				return destination;
+
+			std::wstring module_path(MAX_PATH, L'\0');
+			while (true) {
+				const DWORD length = GetModuleFileNameW(
+					nullptr, module_path.data(), static_cast<DWORD>(module_path.size()));
+				if (length == 0)
+					break;
+				if (length < module_path.size()) {
+					module_path.resize(length);
+					const auto portable = std::filesystem::path(module_path).parent_path() / L"winralter.ini";
+					if (std::filesystem::exists(portable, error) || error)
+						return portable;
+					break;
+				}
+				module_path.resize(module_path.size() * 2);
+			}
+
+			const auto documents = known_folder(FOLDERID_Documents);
+			return documents.empty() ? destination : documents / L"winralter.ini";
+		}
+
+		bool rewrite_history(const std::filesystem::path& destination,
+			const std::vector<std::string>& lines) {
+			if (destination.empty())
+				return false;
+
+			std::error_code error;
+			std::filesystem::create_directories(destination.parent_path(), error);
+			if (error)
+				return false;
+
+			auto temporary = destination;
+			temporary.replace_extension(L".inf");
+			std::ofstream output(temporary, std::ios::binary | std::ios::trunc);
+			if (!output)
+				return false;
+			for (const auto& entry : lines)
+				output << entry << '\n';
+			output.close();
+
+			if (output && MoveFileExW(temporary.c_str(), destination.c_str(),
+				MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
+				return true;
+
+			std::filesystem::remove(temporary, error);
+			return false;
+		}
+
+		bool expand_environment(std::wstring& text) {
+			if (text.find(L'%') == std::wstring::npos)
+				return true;
+
+			DWORD size = ExpandEnvironmentStringsW(text.c_str(), nullptr, 0);
+			while (size != 0) {
+				std::wstring expanded(size, L'\0');
+				const DWORD length = ExpandEnvironmentStringsW(text.c_str(), expanded.data(), size);
+				if (length != 0 && length <= size) {
+					expanded.resize(length - 1);
+					text.swap(expanded);
+					return true;
+				}
+				size = length;
+			}
+			return false;
+		}
 	}
 
 	static CString shell_error_text(const DWORD error) {
@@ -101,6 +153,11 @@ namespace winralter {
 				const size_t first = text.find_first_not_of(L" 	", first_space);
 				parameters = first == std::wstring::npos ? L"" : text.substr(first);
 			}
+		}
+		// Split first so spaces in an expanded path stay within the executable name.
+		if (!expand_environment(executable) || !expand_environment(parameters)) {
+			AfxMessageBox(L"Unable to expand environment variables.", MB_OK | MB_ICONERROR);
+			return false;
 		}
 		if (executable.empty())
 			return false;
@@ -201,19 +258,17 @@ namespace winralter {
 	void cwr_helper::load_cmd_from_file(ccombo_completion* m_combobox)	{
 	    m_combobox->ResetContent();
 	
-	    std::ifstream input_stream(
-	        std::filesystem::path(permanent_config),
-	        std::ios::binary);
-	
-	    if (!input_stream.is_open()) {
-	        if (std::filesystem::exists(
-	                std::filesystem::path(permanent_config)))
+	    const auto source = history_source(history_destination());
+	    std::ifstream input_stream(source, std::ios::binary);
+	    if (!input_stream) {
+	        std::error_code error;
+	        if (std::filesystem::exists(source, error) || error)
 	            AfxMessageBox(
 	                L"Unable to read the command history.",
 	                MB_OK | MB_ICONWARNING);
 	        return;
 	    }
-	
+
 	    std::vector<CStringW> commands;
 	    std::string line;
 	
@@ -257,13 +312,13 @@ namespace winralter {
 
 		CT2A utf8_command(command, CP_UTF8);
 		const std::string command_utf8(utf8_command);
-		const std::filesystem::path destination(permanent_config);
-		const std::filesystem::path temporary(temporary_config);
-		std::error_code ec;
-
-		std::ifstream input(destination, std::ios::binary);
-		if (!input && std::filesystem::exists(destination, ec))
+		const auto destination = history_destination();
+		const auto source = history_source(destination);
+		std::error_code error;
+		std::ifstream input(source, std::ios::binary);
+		if (!input && (std::filesystem::exists(source, error) || error))
 			return false;
+
 		std::vector<std::string> lines;
 		std::string line;
 		while (std::getline(input, line)) {
@@ -275,32 +330,15 @@ namespace winralter {
 		if (input.bad())
 			return false;
 		input.close();
-		lines.push_back(command_utf8); /* Most recently used command goes last */
-
-		{
-			std::ofstream output(temporary, std::ios::binary | std::ios::trunc);
-			if (!output)
-				return false;
-			for (const auto& entry : lines)
-				output << entry << '\n';
-			output.flush();
-			if (!output)
-				return false;
-		}
-
-		/* Replace only after the complete new file has been written successfully */
-		if (!MoveFileExW(temporary.c_str(), destination.c_str(),
-			MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
-			return false;
-		return true;
+		lines.push_back(command_utf8);
+		return rewrite_history(destination, lines);
 	}
 
-	void cwr_helper::remove_cmd_from_file(const CString& remove_command, ccombo_completion* m_combobox)	{
+	void cwr_helper::remove_cmd_from_file(const CString& remove_command, ccombo_completion* m_combobox) {
 		CT2A utf8_remove(remove_command, CP_UTF8);
-		const std::string remove_command_utf8(utf8_remove);
-		const std::filesystem::path destination(permanent_config);
-		const std::filesystem::path temporary(temporary_config);
-		std::ifstream input(destination, std::ios::binary);
+		const std::string command_utf8(utf8_remove);
+		const auto destination = history_destination();
+		std::ifstream input(history_source(destination), std::ios::binary);
 		if (!input)
 			return;
 
@@ -309,28 +347,16 @@ namespace winralter {
 		while (std::getline(input, line)) {
 			if (!line.empty() && line.back() == '\r')
 				line.pop_back();
-			if (!line.empty() && line != remove_command_utf8)
+			if (!line.empty() && line != command_utf8)
 				lines.push_back(line);
 		}
 		if (input.bad())
 			return;
 		input.close();
 
-		{
-			std::ofstream output(temporary, std::ios::binary | std::ios::trunc);
-			if (!output)
-				return;
-			for (const auto& entry : lines)
-				output << entry << '\n';
-			output.flush();
-			if (!output)
-				return;
-		}
-
-		if (MoveFileExW(temporary.c_str(), destination.c_str(),
-			MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
+		if (rewrite_history(destination, lines))
 			load_cmd_from_file(m_combobox);
+		else
+			AfxMessageBox(L"Unable to update the command history.", MB_OK | MB_ICONWARNING);
 	}
-
 }
-

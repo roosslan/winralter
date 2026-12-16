@@ -13,8 +13,8 @@ static char THIS_FILE[] = __FILE__;
 */
 
 namespace winralter {
-	cwinralter_dlg::cwinralter_dlg(CWnd* pParent /*=nullptr*/)
-		: CDialog(cwinralter_dlg::IDD, pParent)
+	cwinralter_dlg::cwinralter_dlg(HANDLE ready)
+		: CDialog(cwinralter_dlg::IDD), m_ready(ready)
 	{
 		//{{AFX_DATA_INIT(cwinralter_dlg)
 		//}}AFX_DATA_INIT
@@ -115,6 +115,7 @@ namespace winralter {
 		m_combobox.SetEditSel(0, -1);
 		
 		SetForegroundWindow();
+		::SetEvent(m_ready);
 		return false;				/* return true unless you set the focus to a control */
 	}
 

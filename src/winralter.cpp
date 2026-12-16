@@ -33,37 +33,38 @@ namespace winralter {
 #else
 		Enable3dControlsStatic();	// Call this when linking to MFC statically
 #endif
-		// Allow only one running instance of WinRAlter.
-		HANDLE hMutex = ::CreateMutexW(
+		// All launchers obtain the same event before checking the instance mutex.
+		const HANDLE ready = ::CreateEventW(
+			nullptr, TRUE, FALSE, L"Local\\WinRAlter.DialogReady");
+		if (ready == nullptr)
+			return FALSE;
+
+		const HANDLE instance = ::CreateMutexW(
 			nullptr, FALSE, L"Local\\WinRAlter.SingleInstance");
-		if (hMutex == nullptr)
-			return false;
-
-		if (::GetLastError() == ERROR_ALREADY_EXISTS) {
-			/* Ask the running instance to activate its dialog */
-			DWORD_PTR result = 0;
-			::SendMessageTimeoutW(
-			HWND_BROADCAST,
-			WM_WINRALTER_ACTIVATE,
-			0,
-			0,
-			SMTO_ABORTIFHUNG,
-			1000,
-			&result);
-			::CloseHandle(hMutex);
-
-			return false;
+		const DWORD mutex_error = ::GetLastError();
+		if (instance == nullptr) {
+			::CloseHandle(ready);
+			return FALSE;
 		}
 
-	/*	BOOL b_hk = RegisterHotKey(nullptr, 1, MOD_WIN | MOD_NOREPEAT, 0x52);  // 0x52 is 'R' */
+		if (mutex_error == ERROR_ALREADY_EXISTS) {
+			if (::WaitForSingleObject(ready, 5000) == WAIT_OBJECT_0) {
+				DWORD_PTR result = 0;
+				::SendMessageTimeoutW(
+					HWND_BROADCAST, WM_WINRALTER_ACTIVATE, 0, 0,
+					SMTO_ABORTIFHUNG, 1000, &result);
+			}
+			::CloseHandle(instance);
+			::CloseHandle(ready);
+			return FALSE;
+		}
 
-		cwinralter_dlg dlg;
+		cwinralter_dlg dlg(ready);
 		m_pMainWnd = &dlg;
-		int n_response = dlg.DoModal();
-		if (n_response == IDOK) { }
-		else if (n_response == IDCANCEL) { }
-		else { }
-		::CloseHandle(hMutex);
+		dlg.DoModal();
+		::ResetEvent(ready);
+		::CloseHandle(instance);
+		::CloseHandle(ready);
 		/* Since the dialog has been closed, return FALSE so that we exit the
 		   application, rather than start the application's message pump		*/
 		return false;

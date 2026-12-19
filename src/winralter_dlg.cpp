@@ -39,24 +39,17 @@ namespace winralter {
 	LRESULT cwinralter_dlg::OnActivateExistingInstance(WPARAM, LPARAM) {
 		if (IsIconic())
 			ShowWindow(SW_RESTORE);
-		else
-			ShowWindow(SW_SHOW);
+		else if (!IsWindowVisible())
+			ShowWindow(SW_SHOWNOACTIVATE);
 
-		/* Temporarily place the window above other windows */
-		SetWindowPos(&CWnd::wndTopMost,	0, 0, 0, 0,	SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
-
-		BringWindowToTop();
-		SetForegroundWindow();
-		SetActiveWindow();
-
-		/* Remove the topmost status after raising the window */
-		SetWindowPos(
-			&CWnd::wndNoTopMost,
-			0, 0, 0, 0,
-			SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
-
-		SetForegroundWindow();
-		m_combobox.SetFocus();
+		const HWND popup = ::GetLastActivePopup(m_hWnd);
+		const HWND target = popup && ::IsWindowVisible(popup) ? popup : m_hWnd;
+		if (::GetForegroundWindow() != target && !::SetForegroundWindow(target)) {
+			FLASHWINFO flash{sizeof(flash), target, FLASHW_TRAY, 3, 0};
+			::FlashWindowEx(&flash);
+		}
+		if (::GetForegroundWindow() == m_hWnd)
+			m_combobox.SetFocus();
 
 		return 0;
 	}
@@ -114,7 +107,8 @@ namespace winralter {
 		/* выделяем весь текст последней команды в поле ввода, чтобы при вводе новой команды он заменялся */
 		m_combobox.SetEditSel(0, -1);
 		
-		SetForegroundWindow();
+		::SetPropW(m_hWnd, winralter_dialog_property, m_ready);
+		PostMessage(WM_WINRALTER_ACTIVATE);
 		::SetEvent(m_ready);
 		return false;				/* return true unless you set the focus to a control */
 	}

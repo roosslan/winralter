@@ -162,6 +162,28 @@ namespace winralter {
 		if (executable.empty())
 			return false;
 
+		// Control Panel applets accept comma selectors through control.exe.
+		static const std::wregex applet_with_selector(
+			LR"(^(.+?\.cpl)(,.*)$)", std::regex_constants::icase);
+		std::wsmatch applet_match;
+		if (std::regex_match(executable, applet_match, applet_with_selector)) {
+			std::wstring applet = applet_match[1].str();
+			if (applet.find_first_of(L" \t") != std::wstring::npos)
+				applet = L'"' + applet + L'"';
+			applet += applet_match[2].str();
+			if (!parameters.empty())
+				applet += L' ' + parameters;
+
+			wchar_t system_directory[MAX_PATH];
+			const UINT length = GetSystemDirectoryW(system_directory, MAX_PATH);
+			if (length == 0 || length >= MAX_PATH) {
+				AfxMessageBox(L"Unable to locate the Windows Control Panel.", MB_OK | MB_ICONERROR);
+				return false;
+			}
+			executable = std::wstring(system_directory, length) + L"\\control.exe";
+			parameters = std::move(applet);
+		}
+
 		SHELLEXECUTEINFOW info{};
 		info.cbSize = sizeof(info);
 		info.fMask = SEE_MASK_FLAG_NO_UI;

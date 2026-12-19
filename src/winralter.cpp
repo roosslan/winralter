@@ -10,6 +10,16 @@ static char THIS_FILE[] = __FILE__;
 #endif
 
 namespace winralter {
+	namespace {
+		BOOL CALLBACK find_winralter_dialog(HWND window, LPARAM context) {
+			if (::GetPropW(window, winralter_dialog_property) == nullptr)
+				return TRUE;
+
+			*reinterpret_cast<HWND*>(context) = window;
+			return FALSE;
+		}
+	}
+
 
 	UINT WM_WINRALTER_ACTIVATE =
 		::RegisterWindowMessageW(L"winralter.activate.1");
@@ -49,10 +59,13 @@ namespace winralter {
 
 		if (mutex_error == ERROR_ALREADY_EXISTS) {
 			if (::WaitForSingleObject(ready, 5000) == WAIT_OBJECT_0) {
-				DWORD_PTR result = 0;
-				::SendMessageTimeoutW(
-					HWND_BROADCAST, WM_WINRALTER_ACTIVATE, 0, 0,
-					SMTO_ABORTIFHUNG, 1000, &result);
+				HWND window = nullptr;
+				::EnumWindows(find_winralter_dialog, reinterpret_cast<LPARAM>(&window));
+				DWORD process_id = 0;
+				if (window && ::GetWindowThreadProcessId(window, &process_id)) {
+					::AllowSetForegroundWindow(process_id);
+					::PostMessageW(window, WM_WINRALTER_ACTIVATE, 0, 0);
+				}
 			}
 			::CloseHandle(instance);
 			::CloseHandle(ready);

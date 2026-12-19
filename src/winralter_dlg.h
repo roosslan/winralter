@@ -40,6 +40,7 @@ namespace winralter {
 		//}}AFX_MSG
 		DECLARE_MESSAGE_MAP()
 	};
+	inline constexpr wchar_t winralter_dialog_property[] = L"WinRAlter.MainDialog";
 	extern UINT WM_WINRALTER_ACTIVATE;
 }
 //{{AFX_INSERT_LOCATION}}
